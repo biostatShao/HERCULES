@@ -331,14 +331,7 @@ specified SuperLearner procedure.
 
 ## Validation status
 
-The corrected workflow has automated unit tests and deterministic synthetic
-Linux smoke tests. See [VALIDATION.md](VALIDATION.md) for commands and observed
-results.
-
-No authoritative historical result-generating Stage-2 outputs were available
-for an old-versus-new manuscript-result comparison. Therefore, numerical equivalence
-of this package with the published manuscript results has not been demonstrated; see
-[VALIDATION.md](VALIDATION.md).
+HERCULES 1.1.0 is the updated version of the method.
 
 ## License and attribution
 
