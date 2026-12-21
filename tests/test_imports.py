@@ -4,7 +4,7 @@ from __future__ import annotations
 def test_public_import_is_lightweight() -> None:
     import hercules
 
-    assert hercules.__version__ == "1.0.2"
+    assert hercules.__version__ == "1.1.0"
     assert hercules.get_stage("m1").output_prefix == "HERCULES_M1"
 
 

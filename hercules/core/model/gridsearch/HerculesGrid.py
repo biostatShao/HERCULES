@@ -35,6 +35,9 @@ class HerculesGrid(HerculesModel):
                  grid,
                  initial_per_snp_prior_column=None,
                  per_snp_prior_input_type='variance',
+                 per_snp_prior_scale='as_is',
+                 per_snp_prior_total=None,
+                 per_snp_prior_count=None,
                  **kwargs):
         """
         Initialize the `HerculesModel` model with a grid of hyperparameters.
@@ -68,6 +71,13 @@ class HerculesGrid(HerculesModel):
         self.Nj = {c: Nj[:, None].astype(self.float_precision, order=self.order) for c, Nj in self.Nj.items()}
         self.initial_per_snp_prior_column = initial_per_snp_prior_column
         self.per_snp_prior_input_type = per_snp_prior_input_type
+        if per_snp_prior_scale not in ('as_is', 'pi_consistent', 'unit_mean'):
+            raise ValueError("per_snp_prior_scale must be 'as_is', 'pi_consistent' or 'unit_mean'")
+        if per_snp_prior_total is not None and not (np.isfinite(per_snp_prior_total) and per_snp_prior_total > 0):
+            raise ValueError("per_snp_prior_total must be finite and greater than zero")
+        self.per_snp_prior_scale = per_snp_prior_scale
+        self.per_snp_prior_total = per_snp_prior_total
+        self.per_snp_prior_count = per_snp_prior_count
         self._initial_tau_beta = None
         if self.initial_per_snp_prior_column is not None:
             if 'sigma_epsilon' not in self.fix_params:
@@ -149,23 +159,66 @@ class HerculesGrid(HerculesModel):
 
         super().initialize_theta(theta_0=theta_0)
 
-        if self._initial_tau_beta is not None:
-            self.tau_beta = self._copy_initial_tau_beta()
-
         if np.isscalar(self.pi):
             self.pi *= np.ones(shape=(self.n_models, ), dtype=self.float_precision)
 
-        if np.isscalar(self.tau_beta):
-            self.tau_beta *= np.ones(shape=(self.n_models, ), dtype=self.float_precision)
-
         if np.isscalar(self.sigma_epsilon):
             self.sigma_epsilon *= np.ones(shape=(self.n_models, ), dtype=self.float_precision)
+
+        if self._initial_tau_beta is not None:
+            self.tau_beta = self._copy_initial_tau_beta()
+            if self.per_snp_prior_scale == 'pi_consistent':
+                self.tau_beta = self._pi_consistent_tau_beta(self.tau_beta)
+            elif self.per_snp_prior_scale == 'unit_mean':
+                self.tau_beta = self._unit_mean_tau_beta(self.tau_beta)
+
+        if np.isscalar(self.tau_beta):
+            self.tau_beta *= np.ones(shape=(self.n_models, ), dtype=self.float_precision)
 
         if np.isscalar(self._sigma_g):
             self._sigma_g *= np.ones(shape=(self.n_models, ), dtype=self.float_precision)
 
         if 'lambda_min' in self.fix_params:
             self.lambda_min = self.fix_params['lambda_min'].astype(self.float_precision)
+
+    def _pi_consistent_tau_beta(self, initial_precision):
+        """Put the per-SNP initialization on the scale of the spike-and-slab prior.
+
+        The supplied per-SNP variances v_j sum to the (annotation) heritability H = sum_j v_j over the
+        genome-wide SNP set, i.e. they describe the total per-SNP variance pi * sigma2_slab,j. The slab
+        variance that the model needs is therefore v_j / pi, rescaled to the candidate's heritability
+        h2 = 1 - sigma_epsilon:  tau_beta[j, m] = pi_m * H / (h2_m * v_j). With equal v_j this equals the
+        default HERCULES/VIPRS initialization tau_beta = pi * M / h2 exactly; annotations only change the
+        relative weights. Without the rescaling the slab variance starts 1/pi times too small and the
+        coordinate ascent can stay in the all-null basin (selected chromosome h2 ~ 1e-6).
+        """
+        total = self.per_snp_prior_total
+        if total is None:
+            # Fall back to the SNPs of this fit (relative weights within the fitted chromosomes).
+            total = float(sum(np.sum(1. / v) for v in initial_precision.values()))
+        h2 = np.maximum(0.01, 1. - np.asarray(self.sigma_epsilon, dtype=np.float64))
+        factor = np.asarray(self.pi, dtype=np.float64) * total / h2
+        return {
+            chromosome: np.asarray(values.astype(np.float64) * factor[None, :],
+                                   dtype=self.float_precision, order=self.order)
+            for chromosome, values in initial_precision.items()
+        }
+
+    def _unit_mean_tau_beta(self, initial_precision):
+        """Per-SNP variances rescaled to a genome-wide mean of one.
+
+        Same initialization scale as HERCULES without a var_prior column (variance 1 for every SNP),
+        with the annotation-derived relative weights: tau_beta[j] = (H / M) / v_j.
+        """
+        total, count = self.per_snp_prior_total, self.per_snp_prior_count
+        if total is None or count is None:
+            values = np.concatenate([1. / v[:, 0].astype(np.float64) for v in initial_precision.values()])
+            total, count = float(values.sum()), values.size
+        mean = total / count
+        return {
+            chromosome: np.asarray(values.astype(np.float64) * mean, dtype=self.float_precision, order=self.order)
+            for chromosome, values in initial_precision.items()
+        }
 
     def _copy_initial_tau_beta(self):
         return {

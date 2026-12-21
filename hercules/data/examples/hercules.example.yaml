@@ -27,8 +27,8 @@ inputs:
   # Optional only when final test R2/AUC should be calculated.
   target_test_phenotype: /work/data/phenotype/AFR.stage3.test.tsv
   phenotype_column: phenotype
-  # Stage 3 follows the Methods formula P=[p1,p2] exactly; it does not perform
-  # an additional hidden covariate-residualization model.
+  # Stage 3 uses the target and calibrated scores (plus base-population scores
+  # by default since 1.1.0); it does not perform a hidden covariate model.
   covariates: []
   trait_type: quantitative
 

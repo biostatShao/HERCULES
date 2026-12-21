@@ -42,7 +42,13 @@ output_prefix <- args[[7L]]
 seed <- as.integer(args[[8L]])
 set.seed(seed)
 
-score_columns <- c("target_stage1_score", "calibrated_stage2_score")
+# Required predictors p1, p2; optional predictors written by the workflow (v1.1.0), kept in this order.
+optional_columns <- c("base_stage1_score", "calibrated_stage2_score_b", "base_stage1_score_b")
+available_columns <- names(fread(validation_predictor_path, nrows = 0L))
+score_columns <- c(
+  "target_stage1_score", "calibrated_stage2_score",
+  intersect(optional_columns, available_columns)
+)
 read_scores <- function(path, label) {
   values <- fread(path)
   expected <- c("IID", score_columns)

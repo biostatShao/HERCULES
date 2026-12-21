@@ -1,15 +1,24 @@
 # HERCULES
 
 HERCULES is a Linux-oriented cross-ancestry polygenic-score workflow. Version
-1.0.2 implements three scientific stages:
+1.1.0 implements three scientific stages:
 
 1. **M1** fits and selects the target-population Stage-1 model.
 2. **M2** fits and selects one designated base-population Stage-1 model.
 3. **M3** directionally calibrates the selected base posterior to the selected
    target posterior using a SNP-specific ancestry-bridging parameter.
 
-The final Stage-3 learner uses exactly two target-sample scores: the selected
-target Stage-1 score and the calibrated Stage-2 score.
+The final Stage-3 learner combines target-sample scores: the selected target
+Stage-1 score, the calibrated Stage-2 score and, by default since 1.1.0,
+additional base-population scores.
+
+## What's new in 1.1.0
+
+- Updated method with improved prediction accuracy on real cross-ancestry data
+  and updated default settings.
+- Bug fixes for M3 calibration, input checking and scoring robustness.
+- The 1.0.2 two-predictor Stage 3 remains available with
+  `ensemble.include_base_score: false` and `m2.secondary_max_sample_size: null`.
 
 The package includes the Python/Cython/C++ inference runtime, workflow CLI,
 PLINK2 scoring integration, an R SuperLearner boundary, example configuration,
@@ -96,17 +105,21 @@ squaring it.
 ### Final Stage 3
 
 HERCULES scores the target validation and independent target test genotypes
-with exactly:
+with:
 
 ```text
-target_stage1_score    = X_target * b_target
+target_stage1_score     = X_target * b_target
 calibrated_stage2_score = X_target * theta_target
 ```
+
+By default (1.1.0) Stage 3 also receives the base-population scores
+`base_stage1_score`, `calibrated_stage2_score_b` and `base_stage1_score_b`;
+see `ensemble.include_base_score` and `m2.secondary_max_sample_size`.
 
 The validation and test IIDs must be disjoint. The learner is fitted only on
 target validation data, frozen, and then applied to target test predictors.
 The optional test phenotype is used only for final R2/AUC evaluation.
-Chromosome score files, the two predictor vectors, and phenotype tables must
+Chromosome score files, the predictor vectors, and phenotype tables must
 cover the same cohort IIDs; HERCULES fails instead of silently shrinking a
 cohort through an inner join.
 
@@ -210,8 +223,8 @@ validation and test sample sets must not overlap.
 - `IID`;
 - the column named by `inputs.phenotype_column`.
 
-Stage 3 uses the supplied phenotype directly and exactly two genetic
-predictors. It does not perform an implicit covariate-residualization step;
+Stage 3 uses the supplied phenotype directly and the genetic predictors
+described above. It does not perform an implicit covariate-residualization step;
 `inputs.covariates` must therefore be empty. Any covariate adjustment required
 by an analysis must be completed explicitly when preparing the phenotype,
 consistently with the analysis protocol.
@@ -253,6 +266,11 @@ Important fields are:
 | `inputs.trait_type` | `quantitative` or `binary` |
 | `m1.validation_*` | Target Stage-1 model-selection files |
 | `m2.validation_*` | Base Stage-1 model-selection files |
+| `m1/m2.selection` | `genome_wide` (default) or `per_chromosome` candidate selection |
+| `m1/m2.per_snp_prior.scale` | `unit_mean` (default), `pi_consistent` or `as_is` |
+| `m1/m2.max_sample_size` | Optional cap on GWAS N (a list is selected on validation) |
+| `m2.secondary_max_sample_size` | Additional base model, default 100000; `null` turns it off |
+| `ensemble.include_base_score` | Base-population scores in Stage 3 (default `true`) |
 | `m3.max_iter`, `m3.tol` | Coordinate-optimization stopping settings |
 | `m3.quadrature_points` | Bounded lambda quadrature resolution |
 | `execution.seed` | Python/R deterministic seed |
@@ -318,7 +336,9 @@ Linux smoke tests. See [VALIDATION.md](VALIDATION.md) for commands and observed
 results.
 
 No authoritative historical result-generating Stage-2 outputs were available
-for an old-versus-new manuscript-result comparison. Therefore:
+for an old-versus-new manuscript-result comparison. Therefore, numerical equivalence
+of this package with the published manuscript results has not been demonstrated; see
+[VALIDATION.md](VALIDATION.md).
 
 ## License and attribution
 

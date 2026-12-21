@@ -4,6 +4,10 @@ import os.path as osp
 
 from ..utils.compute_utils import expand_column_names, dict_max
 
+# Genotype scale used when scoring posterior effects. 'raw' = allele dosages (HERCULES v1.0.2 behaviour,
+# the default; better out-of-sample on real data); 'standardized' = genotypes divided by their SD.
+SCORE_SCALE = 'raw'
+
 
 class BayesPRSModel:
     """
@@ -147,7 +151,33 @@ class BayesPRSModel:
         else:
             _, post_mean_beta, _ = self.harmonize_data(gdl=test_gdl)
 
-        return test_gdl.predict(post_mean_beta)
+        # The posterior effects live on the standardized-genotype scale of the summary-statistics
+        # likelihood (pseudo-correlations), so score standardized genotypes. Scoring raw allele
+        # dosages would implicitly multiply each effect by sqrt(2p(1-p)).
+        # A variant that is monomorphic in the scoring cohort has no defined standardized genotype
+        # (zero variance); PLINK2 variance-standardize aborts on it when the scored allele is the
+        # fixed one. Its standardized genotype is identically zero, so its effect is dropped
+        # (magenpy skips all-zero effect rows).
+        if SCORE_SCALE != 'standardized':
+            pgs = test_gdl.score(post_mean_beta)
+            if test_gdl.phenotype_likelihood == 'binomial':
+                from scipy.stats import norm
+                pgs = norm.cdf(pgs)
+            return pgs
+        genotype = getattr(test_gdl, "genotype", None) or {}
+        scored_beta = {}
+        for chrom, beta in post_mean_beta.items():
+            beta = np.array(beta, dtype=np.float64, copy=True)
+            matrix = genotype.get(chrom)
+            if matrix is not None:
+                freq = np.asarray(matrix.maf, dtype=np.float64)
+                beta[~((freq > 0.0) & (freq < 1.0))] = 0.0
+            scored_beta[chrom] = beta
+        pgs = test_gdl.score(scored_beta, standardize_genotype=True)
+        if test_gdl.phenotype_likelihood == 'binomial':
+            from scipy.stats import norm
+            pgs = norm.cdf(pgs)
+        return pgs
 
     def harmonize_data(self, gdl=None, parameter_table=None):
         """

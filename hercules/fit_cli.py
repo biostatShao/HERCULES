@@ -457,7 +457,10 @@ def prepare_model(args, verbose=True):
                           dequantize_on_the_fly=args.dequantize_on_the_fly,
                           threads=args.threads,
                           initial_per_snp_prior_column=args.initial_per_snp_prior_column,
-                          per_snp_prior_input_type=args.per_snp_prior_input_type)
+                          per_snp_prior_input_type=args.per_snp_prior_input_type,
+                          per_snp_prior_scale=args.per_snp_prior_scale,
+                          per_snp_prior_total=args.per_snp_prior_total,
+                          per_snp_prior_count=args.per_snp_prior_count)
 
     else:
 
@@ -518,7 +521,10 @@ def fit_model(model, data_dict, args):
         grid = model.keywords['grid']
 
         if args.pi_steps is not None:
-            grid.n_snps = data_dict['train'].n_snps
+            # Paper (Methods, hyperparameter grid): the pi candidates are generated from the number of SNPs M of the
+            # ancestry-specific analysis. With --pi-grid-n-snps the genome-wide M is used, so that every chromosome
+            # shares one grid and a single (pi, sigma_epsilon) can be selected genome-wide.
+            grid.n_snps = args.pi_grid_n_snps or data_dict['train'].n_snps
             grid.generate_pi_grid(steps=args.pi_steps)
 
         if args.lambda_min_steps is not None:
@@ -672,6 +678,34 @@ def main():
         ),
     )
 
+    parser.add_argument(
+        '--per-snp-prior-scale',
+        dest='per_snp_prior_scale',
+        choices={'as_is', 'pi_consistent', 'unit_mean'},
+        default='as_is',
+        help=(
+            "'as_is' uses the per-SNP variances directly as slab variances (HERCULES v1.0.2). "
+            "'pi_consistent' treats them as total per-SNP variances summing to h2 and initializes "
+            "the slab precision as pi * total / (h2_candidate * v_j)."
+        ),
+    )
+    parser.add_argument(
+        '--per-snp-prior-total',
+        dest='per_snp_prior_total',
+        type=float,
+        help='Genome-wide sum of the per-SNP prior variances (used by --per-snp-prior-scale pi_consistent/unit_mean).',
+    )
+    parser.add_argument(
+        '--per-snp-prior-count',
+        dest='per_snp_prior_count',
+        type=float,
+        help='Genome-wide number of SNPs carrying a per-SNP prior (used by --per-snp-prior-scale unit_mean).',
+    )
+
+    parser.add_argument('--score-scale', dest='score_scale', choices={'raw', 'standardized'}, default='raw',
+                        help='Genotype scale for validation scoring of candidate effects: raw dosages '
+                             '(default, HERCULES v1.0.2) or standardized genotypes.')
+
     # Arguments for the validation set (individual-level data):
     parser.add_argument('--validation-bfile', dest='validation_bed', type=str,
                         help='The BED files containing the genotype data for the validation set. '
@@ -765,6 +799,10 @@ def main():
                         help='The number of steps for the (default) pi grid. This will create an equidistant '
                              'grid between 1/M and (M-1)/M on a log10 scale, where M is the number of SNPs.')
 
+    parser.add_argument('--pi-grid-n-snps', dest='pi_grid_n_snps', type=int, default=None,
+                        help='Number of SNPs M used to generate the default pi grid (default: SNPs of this fit). '
+                             'Pass the genome-wide M to share one grid across per-chromosome fits.')
+
     parser.add_argument('--sigma-epsilon-grid', dest='sigma_epsilon_grid', type=str,
                         help='A comma-separated grid values for the hyperparameter sigma_epsilon '
                              '(see also --sigma-epsilon-steps).')
@@ -797,6 +835,10 @@ def main():
                         help='The random seed to use for the random number generator.')
 
     args = parser.parse_args()
+
+    from hercules.core.model import BayesPRSModel as _bpm
+
+    _bpm.SCORE_SCALE = args.score_scale
 
     # ----------------------------------------------------------
     # Import required modules:

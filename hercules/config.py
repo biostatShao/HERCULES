@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 import json
 import os
 import shutil
@@ -264,6 +266,35 @@ class HerculesConfig:
                     f"{stage_name}.sumstats_format must be 'fastgwa' for the "
                     "validated HERCULES workflow"
                 )
+            caps = model_config.get("max_sample_size")
+            for cap in (caps if isinstance(caps, (list, tuple)) else [caps]):
+                if cap is None:
+                    continue
+                try:
+                    cap_ok = float(cap) > 1.0 and math.isfinite(float(cap)) and not isinstance(cap, bool)
+                except (TypeError, ValueError):
+                    cap_ok = False
+                if not cap_ok:
+                    errors.append(
+                        f"{stage_name}.max_sample_size must be null, a finite number greater than one, or a list of these"
+                    )
+            if isinstance(caps, (list, tuple)) and (len(caps) == 0 or str(model_config.get("selection", "genome_wide")) != "genome_wide"):
+                errors.append(f"{stage_name}.max_sample_size as a list needs a non-empty list and genome-wide selection")
+            if "secondary_max_sample_size" in model_config:
+                secondary = model_config["secondary_max_sample_size"]
+                if stage_name != "m2":
+                    errors.append(f"{stage_name}.secondary_max_sample_size is only defined for m2")
+                elif secondary is not None:
+                    try:
+                        secondary_ok = (
+                            not isinstance(secondary, bool)
+                            and float(secondary) > 1.0
+                            and math.isfinite(float(secondary))
+                        )
+                    except (TypeError, ValueError):
+                        secondary_ok = False
+                    if not secondary_ok:
+                        errors.append("m2.secondary_max_sample_size must be null or a finite number greater than one")
             prior = model_config.get("per_snp_prior", {})
             if not isinstance(prior, Mapping):
                 errors.append(f"{stage_name}.per_snp_prior must be a mapping")
@@ -274,6 +305,7 @@ class HerculesConfig:
                     "column",
                     "input_type",
                     "update_during_inference",
+                    "scale",
                 }
                 unknown_prior_keys = set(prior) - allowed_prior_keys
                 if unknown_prior_keys:
@@ -295,6 +327,8 @@ class HerculesConfig:
                 column = prior.get("column", "PVAL")
                 if not isinstance(column, str) or not column.strip():
                     errors.append(f"{stage_name}.per_snp_prior.column must be a non-empty string")
+                if prior.get("scale", "unit_mean") not in {"as_is", "pi_consistent", "unit_mean"}:
+                    errors.append(f"{stage_name}.per_snp_prior.scale must be 'as_is', 'pi_consistent' or 'unit_mean'")
                 if prior.get("input_type", "variance") not in {"variance", "precision"}:
                     errors.append(
                         f"{stage_name}.per_snp_prior.input_type must be 'variance' or 'precision'"
@@ -363,6 +397,10 @@ class HerculesConfig:
             errors.append("ensemble.binary_learners must be lasso, neural_network")
         if self.ensemble.get("binary_method") != "method.AUC":
             errors.append("ensemble.binary_method must be 'method.AUC'")
+        if self.ensemble.get("score_scale", "raw") not in {"raw", "standardized"}:
+            errors.append("ensemble.score_scale must be 'raw' or 'standardized'")
+        if not isinstance(self.ensemble.get("include_base_score", True), bool):
+            errors.append("ensemble.include_base_score must be boolean")
 
         if check_paths:
             for label, executable in (

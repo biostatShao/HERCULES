@@ -53,6 +53,7 @@ def validate_fastgwa_header(path: str | Path) -> tuple[str, ...]:
 def prepare_fastgwa_sumstats(
     input_path: str | Path,
     output_path: str | Path,
+    max_sample_size: float | None = None,
 ) -> PreparedSumstats:
     """Create the internal FastGWA table used by M1 or M2.
 
@@ -90,6 +91,15 @@ def prepare_fastgwa_sumstats(
 
     internal = table.loc[:, FASTGWA_REQUIRED_COLUMNS].copy()
     internal.loc[:, "P"] = prior
+    if max_sample_size is not None:
+        cap = float(max_sample_size)
+        if not np.isfinite(cap) or cap <= 1.0:
+            raise ValueError("max_sample_size must be a finite number greater than one")
+        n = _numeric_array(internal["N"], "N", source)
+        capped = np.minimum(n, cap)
+        se = _numeric_array(internal["SE"], "SE", source)
+        internal.loc[:, "SE"] = se * np.sqrt(n / capped)
+        internal.loc[:, "N"] = capped
     destination.parent.mkdir(parents=True, exist_ok=True)
     internal.to_csv(destination, sep="\t", index=False)
     return PreparedSumstats(destination, len(internal), used_var_prior)
@@ -99,6 +109,13 @@ def _validate_identifiers(table: pd.DataFrame, source: Path) -> None:
     for column in ("CHR", "SNP", "A1", "A2"):
         if table[column].isna().any() or table[column].astype(str).str.strip().eq("").any():
             raise ValueError(f"FastGWA column {column!r} in {source} contains missing values")
+    duplicated = table["SNP"].astype(str).duplicated(keep=False)
+    if duplicated.any():
+        # README: "Duplicate SNPs ... are rejected".
+        raise ValueError(
+            f"FastGWA file {source} contains duplicate SNP identifiers, e.g. "
+            f"{table.loc[duplicated, 'SNP'].iloc[0]!r}"
+        )
 
 
 def _validate_numeric_columns(table: pd.DataFrame, source: Path) -> None:

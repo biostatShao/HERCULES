@@ -297,7 +297,7 @@ def integrate_posterior_tables(
                 f"base={row['CHR_base']}:{row['POS_base']}"
             )
     target = target.assign(_target_order=np.arange(len(target), dtype=np.int64))
-    merged = target.merge(
+    merged = target.loc[~target["_point_mass"]].drop(columns="_point_mass").merge(
         base,
         on=list(IDENTITY_KEYS),
         how="inner",
@@ -309,10 +309,19 @@ def integrate_posterior_tables(
         raise ValueError(
             f"Selected target/base posterior intersection is empty: {target_path}, {base_path}"
         )
-    incompatible = (
-        (merged["A1_target"] != merged["A1_base"])
-        | (merged["A2_target"] != merged["A2_base"])
-    )
+    # Harmonize the base posterior to the target alleles: an exact A1/A2 swap or a
+    # strand-complement (swap) flips the sign of the base effect instead of aborting M3.
+    complement = {"A": "T", "T": "A", "C": "G", "G": "C"}
+    a1t, a2t = merged["A1_target"].astype(str).str.upper(), merged["A2_target"].astype(str).str.upper()
+    a1b, a2b = merged["A1_base"].astype(str).str.upper(), merged["A2_base"].astype(str).str.upper()
+    c1b, c2b = a1b.map(complement), a2b.map(complement)
+    same = (a1t == a1b) & (a2t == a2b)
+    swap = ~same & (a1t == a2b) & (a2t == a1b)
+    same_c = ~same & ~swap & (a1t == c1b) & (a2t == c2b)
+    swap_c = ~same & ~swap & ~same_c & (a1t == c2b) & (a2t == c1b)
+    incompatible = ~(same | swap | same_c | swap_c)
+    flip = (swap | swap_c).to_numpy()
+    merged.loc[flip, "BETA_base"] = -merged.loc[flip, "BETA_base"]
     if incompatible.any():
         row = merged.loc[incompatible].iloc[0]
         raise ValueError(
@@ -322,6 +331,9 @@ def integrate_posterior_tables(
             f"base={row['A1_base']}/{row['A2_base']}"
         )
     merged = merged.sort_values("_target_order", kind="stable").reset_index(drop=True)
+    # Target SNPs without a base posterior keep their target posterior; before, the
+    # inner join silently removed them from the calibrated Stage-2 score.
+    target_only = target.loc[~target["SNP"].isin(merged["SNP"])].copy()
 
     result = calibrate_directional(
         merged["BETA_target"].to_numpy(),
@@ -348,6 +360,17 @@ def integrate_posterior_tables(
         ITERATIONS=result.iterations,
         ELBO=result.elbo,
     )
+    if not target_only.empty:
+        order = np.concatenate([merged["_target_order"].to_numpy(), target_only["_target_order"].to_numpy()])
+        extra = target_only.loc[:, list(VARIANT_KEYS)].reset_index(drop=True)
+        posterior = pd.concat(
+            [posterior, extra.assign(BETA=target_only["BETA"].to_numpy(), VAR_BETA=target_only["VAR_BETA"].to_numpy())],
+            ignore_index=True,
+        ).iloc[np.argsort(order, kind="stable")].reset_index(drop=True)
+        diagnostics = pd.concat(
+            [diagnostics, extra.assign(LAMBDA_MEAN=np.nan, CONVERGED=True, ITERATIONS=0, ELBO=np.nan)],
+            ignore_index=True,
+        ).iloc[np.argsort(order, kind="stable")].reset_index(drop=True)
 
     destination = Path(output_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -384,15 +407,34 @@ def _read_selected_posterior(path: str | Path, label: str) -> pd.DataFrame:
         raise ValueError(f"Selected {label} posterior contains duplicate SNP key: {duplicate}")
     if table.loc[:, list(VARIANT_KEYS)].isna().any().any():
         raise ValueError(f"Selected {label} posterior contains missing variant keys")
+    if label == "base":
+        # A base SNP whose PIP underflowed in float32 has BETA == 0 and VAR_BETA == 0 exactly; it
+        # carries no usable base posterior, so it is treated as absent from the base (the target
+        # posterior is kept, P03) instead of aborting M3.
+        beta = pd.to_numeric(table["BETA"], errors="coerce").to_numpy(dtype=np.float64)
+        var = pd.to_numeric(table["VAR_BETA"], errors="coerce").to_numpy(dtype=np.float64)
+        table = table.loc[~((var == 0.0) & (beta == 0.0))].reset_index(drop=True)
+        if table.empty:
+            raise ValueError(f"Selected {label} posterior has no SNP with a positive VAR_BETA: {source}")
+    point_mass = np.zeros(len(table), dtype=bool)
+    if label == "target":
+        # A target SNP whose posterior collapsed to a point mass at zero (BETA == VAR_BETA == 0, PIP
+        # underflow) is the V_tg -> 0 limit of the Stage-2 model, whose calibrated effect is exactly
+        # b_tg = 0. It is passed through unchanged instead of aborting M3.
+        beta = pd.to_numeric(table["BETA"], errors="coerce").to_numpy(dtype=np.float64)
+        var = pd.to_numeric(table["VAR_BETA"], errors="coerce").to_numpy(dtype=np.float64)
+        point_mass = (var == 0.0) & (beta == 0.0)
     for column in ("BETA", "VAR_BETA"):
         values = pd.to_numeric(table[column], errors="coerce").to_numpy(dtype=np.float64)
         if not np.isfinite(values).all():
             raise ValueError(f"Selected {label} posterior column {column} must be finite")
-        if column == "VAR_BETA" and np.any(values <= 0.0):
+        if column == "VAR_BETA" and np.any(values[~point_mass] <= 0.0):
             raise ValueError(
                 f"Selected {label} posterior VAR_BETA must be finite and greater than zero"
             )
         table[column] = values
+    if label == "target":
+        table["_point_mass"] = point_mass
     return table
 
 

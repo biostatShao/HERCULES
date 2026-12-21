@@ -16,6 +16,11 @@ def run_plink2_score(
     score_file: str | Path,
     output_prefix: str | Path,
     grid: bool,
+    standardize: bool = False,
+    read_freq: str | Path | None = None,
+    exclude: str | Path | None = None,
+    keep: str | Path | None = None,
+    score_col_nums: str = "6-105",
 ) -> Path:
     output = Path(output_prefix)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -27,12 +32,22 @@ def run_plink2_score(
         score_file,
         "2",
         "4",
+        "header",   # posterior tables carry a header row; without it the row was only skipped as an unknown variant
     ]
     if not grid:
         command.append("6")
     command.extend(["cols=+scoresums,-scoreavgs"])
+    if standardize:
+        # Posterior effects are per standardized genotype.
+        command.append("variance-standardize")
     if grid:
-        command.extend(["--score-col-nums", "6-105"])
+        command.extend(["--score-col-nums", score_col_nums])
+    if read_freq is not None:
+        command.extend(["--read-freq", read_freq])
+    if exclude is not None:
+        command.extend(["--exclude", exclude])
+    if keep:
+        command.extend(["--keep", keep])
     command.extend(["--rm-dup", "force-first", "--out", output])
     result = run_process(command)
     Path(f"{output}.stdout.log").write_text(result.stdout, encoding="utf-8")
@@ -41,6 +56,44 @@ def run_plink2_score(
     if not score_path.is_file():
         raise FileNotFoundError(f"PLINK2 completed without creating {score_path}")
     return score_path
+
+
+def run_plink2_freq(
+    *, plink2: str, genotype_prefix: str | Path, output_prefix: str | Path, keep: str | Path | None = None
+) -> Path:
+    """Allele frequencies of one cohort (used to standardize every Stage-3 cohort identically)."""
+    output = Path(output_prefix)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # --rm-dup force-first matches the scoring call: duplicated variant IDs in the cohort's .bim
+    # (e.g. split multi-allelic sites) would otherwise make --read-freq fail.
+    command: list[str | Path] = [plink2, "--bfile", genotype_prefix, "--rm-dup", "force-first", "--freq"]
+    if keep:
+        command.extend(["--keep", keep])
+    result = run_process([*command, "--out", output])
+    Path(f"{output}.stdout.log").write_text(result.stdout, encoding="utf-8")
+    Path(f"{output}.stderr.log").write_text(result.stderr, encoding="utf-8")
+    freq_path = Path(f"{output}.afreq")
+    if not freq_path.is_file():
+        raise FileNotFoundError(f"PLINK2 completed without creating {freq_path}")
+    return freq_path
+
+
+def write_monomorphic_variants(freq_path: str | Path) -> Path | None:
+    """IDs of variants monomorphic (or without a frequency) in a PLINK2 .afreq table, written next to it.
+
+    Such variants have no defined standardized genotype; PLINK2 variance-standardize aborts on them,
+    so they are excluded from standardized scoring (their standardized genotype is zero).
+    Returns None when every variant is polymorphic."""
+    table = pd.read_csv(freq_path, sep="\t")
+    if "ID" not in table.columns or "ALT_FREQS" not in table.columns:
+        raise ValueError(f"PLINK2 frequency file lacks ID/ALT_FREQS columns: {freq_path}")
+    freq = pd.to_numeric(table["ALT_FREQS"], errors="coerce")
+    mono = table.loc[~((freq > 0.0) & (freq < 1.0)), "ID"]
+    if mono.empty:
+        return None
+    path = Path(f"{freq_path}.monomorphic.txt")
+    path.write_text("".join(f"{snp}\n" for snp in mono.astype(str)), encoding="utf-8")
+    return path
 
 
 def aggregate_score_files(paths: list[Path], output_path: str | Path) -> Path:

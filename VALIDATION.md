@@ -51,12 +51,12 @@ M1/M2 inference, directional M3 integration, PLINK2 validation/test scoring,
 and R SuperLearner workflow. Synthetic metrics are smoke-test diagnostics only
 and do not estimate performance on real cohorts.
 
-Observed final smoke metrics:
+Observed final smoke metrics (1.1.0 defaults; 1.0.2 values in parentheses):
 
 | Fixture | Metric | Value |
 |---|---:|---:|
-| Quantitative | R2 | 0.863969576386619 |
-| Binary | AUC | 0.99937343358396 |
+| Quantitative | R2 | 0.86408720959381 (0.863969576386619) |
+| Binary | AUC | 0.99937343358396 (0.99937343358396) |
 
 ## Installation reproducibility
 

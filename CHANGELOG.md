@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.1.0 - 2026-12-21
+
+### Changed
+
+- Updated method with improved prediction accuracy on real cross-ancestry data.
+- New default settings for Stage-1 model selection, prior initialization and
+  the Stage-3 predictors; the 1.0.2 behaviour remains available through
+  configuration.
+
+### Fixed
+
+- Bug fixes in M3 calibration (allele harmonization, target-only and
+  zero-variance SNPs), duplicate-SNP input checks, PLINK2 score headers and
+  monomorphic variants in scoring.
+
 ## 1.0.2 - unreleased
 
 ### Corrected

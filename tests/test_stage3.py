@@ -23,6 +23,8 @@ def test_stage3_predictor_matrix_has_exactly_two_genetic_columns(
         target_ancestry="TARGET",
         temporary_dir=str(tmp_path),
         tools=SimpleNamespace(plink2="plink2"),
+        ensemble={"include_base_score": False},
+        m2={"secondary_max_sample_size": None},
     )
     (tmp_path / "HERCULES_M1.22.fit.gz").write_text("fixture", encoding="utf-8")
     (tmp_path / "HERCULES_M3.22.posterior.tsv").write_text("fixture", encoding="utf-8")
@@ -118,6 +120,8 @@ def test_target_and_calibrated_score_sample_sets_must_match(
         target_ancestry="TARGET",
         temporary_dir=str(tmp_path),
         tools=SimpleNamespace(plink2="plink2"),
+        ensemble={"include_base_score": False},
+        m2={"secondary_max_sample_size": None},
     )
     (tmp_path / "HERCULES_M1.22.fit.gz").write_text("fixture", encoding="utf-8")
     (tmp_path / "HERCULES_M3.22.posterior.tsv").write_text("fixture", encoding="utf-8")

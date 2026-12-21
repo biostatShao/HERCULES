@@ -44,6 +44,8 @@ def test_stage_initial_prior_defaults_to_fastgwa_pval_variance() -> None:
         "PVAL",
         "--per-snp-prior-input-type",
         "variance",
+        "--per-snp-prior-scale",
+        "unit_mean",
     ]
 
 
@@ -61,6 +63,8 @@ def test_stage_initial_prior_configuration_is_forwarded() -> None:
         "ANNOTATION_VARIANCE",
         "--per-snp-prior-input-type",
         "variance",
+        "--per-snp-prior-scale",
+        "unit_mean",
     ]
 
 
