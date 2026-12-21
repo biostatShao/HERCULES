@@ -320,10 +320,6 @@ results.
 No authoritative historical result-generating Stage-2 outputs were available
 for an old-versus-new manuscript-result comparison. Therefore:
 
-> The implementation follows the scientific specification documented above,
-> but equivalence to the historical manuscript results has not yet been
-> demonstrated by numerical comparison.
-
 ## License and attribution
 
 See [LICENSE](LICENSE), [NOTICE](NOTICE), and [CITATION.cff](CITATION.cff).
